@@ -20,6 +20,32 @@ Cross-project copies in the same region are metadata-only — practically instan
    ```
 4. Confirm the **region** of both datasets (`bq show source-project:source_dataset`). Same region = use Approach A. Different region = use Approach B.
 
+### Cross-organization setup (client GCP ↔ your company GCP)
+
+If the two projects live under **different Google Cloud organizations** (e.g. one is the client's account, one is yours), BigQuery still treats this the same way — what matters is that **one identity** holds both permissions above. The only difference is the IAM grant crosses orgs.
+
+Pick one of these patterns:
+
+- **Preferred — your SA reads from the client's project.**
+  Client's admin adds `your-sa@your-company.iam.gserviceaccount.com` to the source dataset with `roles/bigquery.dataViewer` + `roles/bigquery.jobUser`. You authenticate as that SA locally and run everything from your side.
+
+- **Alternative — client's SA writes into your project.**
+  You add their SA to your destination dataset with `roles/bigquery.dataEditor` + `roles/bigquery.jobUser`. They trigger the copy from their side. Use only if they own the automation.
+
+- **Fallback — GCS hand-off (if cross-org IAM is blocked).**
+  Some orgs set the `iam.allowedPolicyMemberDomains` constraint, which blocks adding external identities. In that case:
+  1. Source side exports the data to a GCS bucket as Parquet.
+  2. Bucket grants read access to your SA (or makes objects available via signed URL).
+  3. Your side loads from GCS into your destination dataset (`bq load`).
+
+Things to know about cross-org:
+
+- **Billing:** the project where the **job runs** pays for query/compute. `bq cp` is free in the same region. Destination **storage** is billed to whoever owns the destination project (usually you).
+- **Same-region copy stays free.** Cross-region cross-org copies use the Data Transfer Service (Approach B) and incur network egress cost on the source side.
+- **Org policy can block external principals.** If the client cannot add your SA directly, ask them to whitelist your domain on `iam.allowedPolicyMemberDomains`, or fall through to the GCS approach.
+
+Once an identity with both permissions exists, **Approach A and Approach B below work unchanged**.
+
 ---
 
 ## Approach A — Same region (fastest, free, recommended)
